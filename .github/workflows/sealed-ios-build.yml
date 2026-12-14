@@ -20,7 +20,7 @@ on:
       runner:
         description: 'Runner label; xcode-27 = iOS 27 SDK (App Store requires it from April 2027)'
         required: false
-        default: 'macos-26'
+        default: 'xcode-27'
       prebuilt:
         description: 'true = the bundle already holds the built web app (www/ or dist/); skip npm run build'
         required: false
@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 20
     env:
       BUILD_PASS: ${{ secrets.BUILD_PASS }}
