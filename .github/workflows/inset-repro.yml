@@ -5,6 +5,8 @@ name: capacitor safe-area inset repro
 on:
   workflow_dispatch:
   push:
+    # sb-* branches are sealed-build tags pushed by the iOS release flow; they must not start this macOS job.
+    branches-ignore: ['sb-*']
     paths: ['repro/**', '.github/workflows/inset-repro.yml']
 
 permissions:
