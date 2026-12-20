@@ -3,6 +3,7 @@ const BASE = './pose/';
 const COARSE = 48;   // frames over the whole clip, to find the swing
 const FINE = 72;     // frames over the swing itself
 let detP = null;
+export const resetDetector = () => { detP = null; };
 
 async function detector() {
   if (!detP) {
@@ -13,7 +14,7 @@ async function detector() {
       const model = new Uint8Array(await res.arrayBuffer());
       return PoseLandmarker.createFromOptions(
         { wasmLoaderPath: `${BASE}wasm/vision_wasm_internal.js`, wasmBinaryPath: `${BASE}wasm/vision_wasm_internal.wasm` },
-        { baseOptions: { modelAssetBuffer: model, delegate: 'CPU' }, runningMode: 'IMAGE', numPoses: 1 }
+        { baseOptions: { modelAssetBuffer: model, delegate: globalThis.DELEGATE || 'CPU' }, runningMode: 'IMAGE', numPoses: 1 }
       );
     })();
     detP = detP.catch(() => { detP = null; throw new Error('model'); });
