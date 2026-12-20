@@ -1,0 +1,1 @@
+{ "appId": "com.example.posewebview", "appName": "Pose", "webDir": "dist", "plugins": { "CapacitorHttp": { "enabled": true } } }
