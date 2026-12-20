@@ -59,32 +59,33 @@ async function withVideo(url, size, fn) {
   }
 }
 
-/** Stills around the golfer at the given seconds, as JPEG data URLs. */
-export function stills(url, { frames, aspect }, ts) {
-  return withVideo(url, 1280, async (v, cv, ctx) => {
-    const out = [];
-    const c = document.createElement('canvas');
-    for (const t of ts) {
-      await seek(v, t);
-      ctx.drawImage(v, 0, 0, cv.width, cv.height);
-      const { p } = frames.reduce((x, y) => (Math.abs(y.t - t) < Math.abs(x.t - t) ? y : x));
-      const xs = p.map((q) => (q[0] / aspect) * cv.width); const ys = p.map((q) => q[1] * cv.height);
-      const h = Math.max(...ys) - Math.min(...ys);
-      const side = Math.min(h * 1.35, cv.width, cv.height);
-      const at = (arr, max) => Math.max(0, Math.min(max - side, (Math.max(...arr) + Math.min(...arr)) / 2 - side / 2));
-      c.width = c.height = 320;
-      c.getContext('2d').drawImage(cv, at(xs, cv.width), at(ys, cv.height), side, side, 0, 0, 320, 320);
-      out.push(c.toDataURL('image/jpeg', 0.8));
-    }
-    return out;
-  });
+/** Stills around the golfer at the given seconds, as JPEG data URLs (null where the video gave no picture). */
+async function stills(v, cv, ctx, { frames, aspect }, ts) {
+  const scale = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+  cv.width = Math.round(v.videoWidth * scale); cv.height = Math.round(v.videoHeight * scale);
+  const c = document.createElement('canvas');
+  c.width = c.height = 320;
+  const out = [];
+  for (const t of ts) {
+    try { await seek(v, t); } catch (_) { out.push(null); continue; }
+    ctx.drawImage(v, 0, 0, cv.width, cv.height);
+    const { p } = frames.reduce((x, y) => (Math.abs(y.t - t) < Math.abs(x.t - t) ? y : x));
+    const xs = p.map((q) => (q[0] / aspect) * cv.width); const ys = p.map((q) => q[1] * cv.height);
+    const h = Math.max(...ys) - Math.min(...ys);
+    const side = Math.min(h * 1.35, cv.width, cv.height);
+    const at = (arr, max) => Math.max(0, Math.min(max - side, (Math.max(...arr) + Math.min(...arr)) / 2 - side / 2));
+    c.getContext('2d').drawImage(cv, at(xs, cv.width), at(ys, cv.height), side, side, 0, 0, 320, 320);
+    out.push(c.toDataURL('image/jpeg', 0.8));
+  }
+  return out;
 }
 
 /**
  * Track the golfer through a clip. findWindow(frames) returns [from, to] in seconds (the swing) or null.
- * Returns { frames: [{ t, p: [[x, y, visibility] x 33] }], aspect, sampled }: x and y in heights of the image, so angles are true.
+ * stillsAt(pose) returns the seconds to photograph, in the same opened video: iPhone often fails to open it a second time.
+ * Returns { frames: [{ t, p: [[x, y, visibility] x 33] }], aspect, sampled, stills }: x and y in heights of the image, so angles are true.
  */
-export async function trackSwing(url, { findWindow, onProgress = () => {}, alive = () => true } = {}) {
+export async function trackSwing(url, { findWindow, stillsAt, onProgress = () => {}, alive = () => true } = {}) {
   const det = await detector();
   return withVideo(url, 720, async (v, cv, ctx) => {
     const aspect = v.videoWidth / v.videoHeight;
@@ -106,6 +107,9 @@ export async function trackSwing(url, { findWindow, onProgress = () => {}, alive
     frames.sort((a, b) => a.t - b.t);
     const w = findWindow?.(frames);
     if (w) { await run(times(w[0], w[1], FINE)); frames.sort((a, b) => a.t - b.t); } else total = COARSE;
-    return { frames, aspect, sampled: n };
+    const pose = { frames, aspect, sampled: n };
+    const at = stillsAt?.(pose) || [];
+    pose.stills = at.length ? await stills(v, cv, ctx, pose, at) : [];
+    return pose;
   });
 }
