@@ -5,6 +5,7 @@ name: capacitor safe-area inset repro
 on:
   workflow_dispatch:
   push:
+    branches: ['**'] # path filters are ignored for tags, so every sealed-build tag started a Mac here
     paths: ['repro/**', '.github/workflows/inset-repro.yml']
 
 permissions:
