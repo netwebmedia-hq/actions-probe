@@ -1,0 +1,78 @@
+name: Sealed iOS simulator screenshots
+run-name: "Sealed iOS simulator ${{ inputs.tag }}"
+
+# Launches an app from an encrypted source bundle in the simulator and returns encrypted screenshots.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag that holds the encrypted source bundle (web app already built)'
+        required: true
+      pages:
+        description: 'Comma-separated page paths to open'
+        required: false
+        default: 'index.html'
+      runner:
+        required: false
+        default: 'xcode-27'
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 25
+    env:
+      BUILD_PASS: ${{ secrets.BUILD_PASS }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      PAGES: ${{ inputs.pages }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build for the simulator
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p a.enc -O "$RUNNER_TEMP/in.enc"
+          mkdir -p "$RUNNER_TEMP/src" "$RUNNER_TEMP/shots"
+          openssl enc -d -aes-256-cbc -pbkdf2 -md sha256 -iter 200000 -pass env:BUILD_PASS -in "$RUNNER_TEMP/in.enc" | tar -xz -C "$RUNNER_TEMP/src"
+          cd "$RUNNER_TEMP/src/$(ls "$RUNNER_TEMP/src" | head -n1)"
+          npm ci --silent
+          npx cap sync ios > /dev/null
+          (cd ios/App && pod install --silent)
+          xcodebuild -quiet -workspace ios/App/App.xcworkspace -scheme App -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build > /dev/null
+      - name: Launch each page
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          c=[(k,x['name'],x['udid']) for k,v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v if x['name'].startswith('iPhone') and 'Pro Max' in x['name']]
+          print(sorted(c)[-1][2])")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
+          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphonesimulator/App.app"
+          ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          cp "$APP/public/index.html" "$RUNNER_TEMP/home.html"
+          n=0
+          for p in ${PAGES//,/ }; do
+            n=$((n+1))
+            if [ "$p" = index.html ]; then cp "$RUNNER_TEMP/home.html" "$APP/public/index.html"
+            else echo "<script>location.replace('/$p')</script>" > "$APP/public/index.html"; fi
+            xcrun simctl uninstall "$UDID" "$ID" || true
+            xcrun simctl install "$UDID" "$APP"
+            xcrun simctl launch "$UDID" "$ID" > /dev/null
+            sleep 15
+            xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/$n.png" > /dev/null 2>&1
+            xcrun simctl spawn "$UDID" launchctl list | grep -q "$ID" && echo "page $n: running" || { echo "::error::page $n: app not running"; exit 1; }
+          done
+      - name: Seal the screenshots
+        run: tar -cz -C "$RUNNER_TEMP/shots" . | openssl enc -aes-256-cbc -pbkdf2 -md sha256 -iter 200000 -salt -pass env:BUILD_PASS -out "$RUNNER_TEMP/result.enc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result
+          path: ${{ runner.temp }}/result.enc
+          retention-days: 1
+          if-no-files-found: error
